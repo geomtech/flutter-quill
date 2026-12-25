@@ -131,6 +131,7 @@ class QuillRawEditorState extends EditorState
         _textLineCacheComposingRange != composing ||
         _textLineCacheTextDirection != _textDirection) {
       _textLineCache.clear();
+      _nodeWidgetCache.clear();
       _textLineCacheDocument = doc;
       _textLineCacheDelta = doc.deltaView;
       _textLineCacheConfig = configKey;
@@ -145,9 +146,49 @@ class QuillRawEditorState extends EditorState
     if (!identical(_textLineCacheDelta, doc.deltaView)) {
       _textLineCacheDelta = doc.deltaView;
       _textLineCacheGeneration++;
+      // An edit moves every following line, and the lines find out whether
+      // they are selected from their offset.
+      _nodeWidgetCache.clear();
       _textLineCache.removeWhere((line, _) => line.list == null);
     }
   }
+
+  /// The widgets of the document nodes that are not selected at all, or
+  /// entirely selected. They render the same until that changes, so passing the
+  /// same instance spares their whole subtree while a selection is dragged.
+  Map<Node, ({bool selected, Widget widget})> _nodeWidgetCache =
+      HashMap.identity();
+  Object? _nodeWidgetCacheConfig;
+
+  /// What the node widgets depend on besides [_textLineConfigKey].
+  void _validateNodeWidgetCache(BuildContext context, bool hasNumbering) {
+    final config = widget.config;
+    final configKey = (
+      controller,
+      _hasFocus,
+      hasNumbering,
+      MediaQuery.devicePixelRatioOf(context),
+      config.selectionColor,
+      config.enableInteractiveSelection,
+      config.scrollBottomInset,
+      config.checkBoxReadOnly,
+      config.customLeadingBuilder,
+      config.showCodeBlockLineNumbers,
+    );
+    if (_nodeWidgetCacheConfig != configKey) {
+      _nodeWidgetCacheConfig = configKey;
+      _nodeWidgetCache.clear();
+    }
+  }
+
+  /// Whether a line is numbered from the ones above it. Blocks share the
+  /// counters while they build, so none of them can be skipped then.
+  bool _hasNumbering(Document doc) => doc.root.children.any(
+    (node) =>
+        node is Block &&
+        (node.style.attributes[Attribute.list.key] == Attribute.ol ||
+            node.style.containsKey(Attribute.codeBlock.key)),
+  );
 
   TextLine _cachedTextLine(Line line, TextLine Function() create) {
     final cached = _textLineCache[line];
@@ -751,9 +792,24 @@ class QuillRawEditorState extends EditorState
     var prevNodeOl = false;
     var clearIndents = false;
     _validateTextLineCache(doc);
+    final hasNumbering = _hasNumbering(doc);
+    _validateNodeWidgetCache(context, hasNumbering);
+    final nodeWidgets =
+        HashMap<Node, ({bool selected, Widget widget})>.identity();
+    final selection = controller.selection;
+    var nextOffset = 0;
 
     for (final node in doc.root.children) {
       final attrs = node.style.attributes;
+      final nodeOffset = nextOffset;
+      nextOffset += node.length;
+      final selected =
+          selection.baseOffset <= nodeOffset &&
+          selection.extentOffset >= nextOffset;
+      final unselected =
+          nodeOffset > selection.end || nextOffset <= selection.start;
+      final reusable =
+          (selected || unselected) && !(hasNumbering && node is Block);
 
       if (prevNodeOl && attrs[Attribute.list.key] != Attribute.ol ||
           attrs.isEmpty) {
@@ -761,6 +817,13 @@ class QuillRawEditorState extends EditorState
       }
 
       prevNodeOl = attrs[Attribute.list.key] == Attribute.ol;
+      final cached = reusable ? _nodeWidgetCache[node] : null;
+      if (cached != null && cached.selected == selected) {
+        nodeWidgets[node] = cached;
+        result.add(cached.widget);
+        if (node is Block) clearIndents = false;
+        continue;
+      }
       final nodeTextDirection = getDirectionOfNode(node, _textDirection);
       if (node is Line) {
         final editableTextLine = _getEditableTextLineFromNode(
@@ -826,7 +889,11 @@ class QuillRawEditorState extends EditorState
         _dirty = false;
         throw StateError('Unreachable.');
       }
+      if (reusable) {
+        nodeWidgets[node] = (selected: selected, widget: result.last);
+      }
     }
+    _nodeWidgetCache = nodeWidgets;
     _dirty = false;
     return result;
   }

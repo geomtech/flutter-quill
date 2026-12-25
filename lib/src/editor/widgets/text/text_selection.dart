@@ -491,8 +491,25 @@ class _TextSelectionHandleOverlayState
         ? widget.selection.base
         : widget.selection.extent;
     final lineHeight = widget.renderObject.preferredLineHeight(textPosition);
-    final handleSize = widget.selectionControls.getHandleSize(lineHeight);
-    _dragPosition = details.globalPosition + Offset(0, -handleSize.height);
+    // Follow the movement of the finger from the middle of the line that the
+    // handle is attached to. Where the finger grabbed the handle must not move
+    // the selection.
+    final endpoints = widget.renderObject.getEndpointsForSelection(
+      widget.selection,
+    );
+    final endpoint = widget.position == _TextSelectionHandlePosition.start
+        ? endpoints.first
+        : endpoints.last;
+    _dragPosition = widget.renderObject.localToGlobal(
+      endpoint.point - Offset(0, lineHeight / 2),
+    );
+  }
+
+  // A pan starts after twice this distance.
+  static const _handleGestureSettings = DeviceGestureSettings(touchSlop: 1);
+
+  void _handleDragCancel() {
+    widget.dragOffsetNotifier?.value = null;
   }
 
   void _handleDragEnd(DragEndDetails details) {
@@ -537,6 +554,11 @@ class _TextSelectionHandleOverlayState
 
     if (newSelection.baseOffset >= newSelection.extentOffset) {
       return; // don't allow order swapping.
+    }
+    // Most moves stay on the same character. Do not rebuild the editor.
+    if (newSelection.baseOffset == widget.selection.baseOffset &&
+        newSelection.extentOffset == widget.selection.extentOffset) {
+      return;
     }
 
     widget.onSelectionHandleChanged(newSelection);
@@ -619,13 +641,28 @@ class _TextSelectionHandleOverlayState
           alignment: Alignment.topLeft,
           width: interactiveRect.width,
           height: interactiveRect.height,
-          child: GestureDetector(
+          child: RawGestureDetector(
             behavior: HitTestBehavior.translucent,
-            dragStartBehavior: widget.dragStartBehavior,
-            onPanStart: _handleDragStart,
-            onPanUpdate: _handleDragUpdate,
-            onPanEnd: _handleDragEnd,
-            onTap: _handleTap,
+            gestures: {
+              PanGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<PanGestureRecognizer>(
+                    () => PanGestureRecognizer(debugOwner: this),
+                    (recognizer) => recognizer
+                      ..dragStartBehavior = widget.dragStartBehavior
+                      // Follow the finger at once. The default slop leaves the
+                      // handle behind, or lets the editor scroll instead.
+                      ..gestureSettings = _handleGestureSettings
+                      ..onStart = _handleDragStart
+                      ..onUpdate = _handleDragUpdate
+                      ..onEnd = _handleDragEnd
+                      ..onCancel = _handleDragCancel,
+                  ),
+              TapGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+                    () => TapGestureRecognizer(debugOwner: this),
+                    (recognizer) => recognizer.onTap = _handleTap,
+                  ),
+            },
             child: Padding(
               padding: EdgeInsets.only(
                 left: padding.left,

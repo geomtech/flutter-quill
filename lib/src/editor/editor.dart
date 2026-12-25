@@ -1201,7 +1201,8 @@ class RenderEditor extends RenderEditableContainerBox
         !_cursorController.style.paintAboveText) {
       _paintFloatingCursor(context, offset);
     }
-    defaultPaint(context, offset);
+    _visiblePaintRect = _computeVisiblePaintRect();
+    paintVisibleChildren(context, offset);
     _updateSelectionExtentsVisibility(offset + _paintOffset);
     _paintHandleLayers(context, getEndpointsForSelection(selection));
 
@@ -1210,6 +1211,26 @@ class RenderEditor extends RenderEditableContainerBox
         _cursorController.style.paintAboveText) {
       _paintFloatingCursor(context, offset);
     }
+  }
+
+  @override
+  Rect? get visiblePaintRect => _visiblePaintRect;
+  Rect? _visiblePaintRect;
+
+  // Extra room for content that paints slightly outside of its line.
+  static const double _visiblePaintMargin = 100;
+
+  Rect? _computeVisiblePaintRect() {
+    // Only the editor's own scroll view is known to repaint the editor each
+    // time it scrolls. An outer one may keep it in a repaint boundary.
+    if (!scrollable) return null;
+    final viewport = RenderAbstractViewport.maybeOf(this);
+    if (viewport is! RenderBox) return null;
+    final viewportBox = viewport as RenderBox;
+    return MatrixUtils.inverseTransformRect(
+      getTransformTo(viewportBox),
+      Offset.zero & viewportBox.size,
+    ).inflate(_visiblePaintMargin);
   }
 
   @override
@@ -1707,6 +1728,34 @@ class RenderEditableContainerBox extends RenderBox
     }
     _container = c;
     markNeedsLayout();
+  }
+
+  /// The part of this box, in local coordinates, that can be seen while it is
+  /// being painted, or null when unknown.
+  @protected
+  Rect? get visiblePaintRect => null;
+
+  /// Paints the children that intersect [visiblePaintRect].
+  ///
+  /// The editor lays out the whole document, so painting every line for each
+  /// selection change or scroll step gets slower as the document grows.
+  @protected
+  void paintVisibleChildren(PaintingContext context, Offset offset) {
+    final visible = visiblePaintRect;
+    if (visible == null) {
+      defaultPaint(context, offset);
+      return;
+    }
+    var child = firstChild;
+    while (child != null) {
+      final childParentData = child.parentData as EditableContainerParentData;
+      final top = childParentData.offset.dy;
+      if (top > visible.bottom) return;
+      if (top + child.size.height >= visible.top) {
+        context.paintChild(child, childParentData.offset + offset);
+      }
+      child = childParentData.nextSibling;
+    }
   }
 
   EdgeInsetsGeometry getPadding() => _padding;
