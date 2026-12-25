@@ -15,10 +15,12 @@ separate upstream PR. This file is local only: do NOT include it in a PR.
 | line-keys | `raw_editor_state.dart` (`_buildChildren`), `text_block.dart` | Unkeyed children: inserting/removing a line matched every following line against a shifted element and rebuilt it. | Key line children by `ObjectKey(line)` and blocks by their first line (editing a list replaces the `Block` but keeps its lines). |
 | styles-merge | `raw_editor_state.dart` (`didChangeDependencies`, `didUpdateWidget`) | `DefaultStyles` were re-merged on every widget update, giving new style identities. | Re-resolve only when theme/default text style/parent styles or `customStyles` identity change. |
 | drag-reveal | `raw_editor_state.dart` (`userUpdateTextEditingValue`, `_handleSelectionChanged`, `_showCaretOnScreen`), `raw_editor_state_selection_delegate_mixin.dart` | While dragging a selection handle, `bringIntoView` jumped to the dragged end and the post-frame caret reveal animated towards the extent, fighting each other; selection-only updates still ran `getDiff` on the whole text. | Skip the animated caret reveal for drag-caused selection changes; short-circuit identical text to a selection update. |
+| drag-remote-value | `raw_editor_state_text_input_client_mixin.dart` (`deferRemoteValueUpdate`), `raw_editor_state.dart` (`_syncRemoteValue`, `_onChangeTextEditingValue`) | With the keyboard open, every step of a selection drag sent the whole document text to the platform and restarted the cursor blink animation, although a selected range has no cursor. | Send the value once the drag rests for 100 ms or the pointer is released; only blink for a collapsed selection. |
 
 Tests: `test/editor/floating_cursor_test.dart`, `test/editor/editor_test.dart`
 (removing a link drops its cached recognizer), `test/document/document_test.dart`
 (`deltaView`), `test/editor/text_line_reuse_test.dart` (line cache and keys).
+`test/editor/selection_drag_sync_test.dart` (deferred platform updates).
 Verified they fail without the fixes.
 
 ## Upstream PR checklist (singerdmx/flutter-quill)

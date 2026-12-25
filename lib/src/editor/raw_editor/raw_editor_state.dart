@@ -675,8 +675,8 @@ class QuillRawEditorState extends EditorState
       return;
     }
     final oldSelection = controller.selection;
-    _updateSelectionWithoutCaretReveal(
-      cause == SelectionChangedCause.drag,
+    _updateSelectionForCause(
+      cause,
       () => controller.updateSelection(selection, ChangeSource.local),
     );
 
@@ -1238,7 +1238,7 @@ class QuillRawEditorState extends EditorState
       // keyboard. Without this, after moving the caret with a tap/mouse the IME
       // keeps its stale cursor position and inserts typed text there.
       // Does nothing if no input connection is open.
-      updateRemoteValueIfNeeded();
+      _syncRemoteValue();
       if (mounted) {
         // Use controller.value in build()
         // Mark widget as dirty and trigger build and updateChildren
@@ -1251,15 +1251,16 @@ class QuillRawEditorState extends EditorState
   }
 
   void _onChangeTextEditingValue([bool ignoreCaret = false]) {
-    updateRemoteValueIfNeeded();
+    _syncRemoteValue();
     if (ignoreCaret) {
       return;
     }
     _showCaretOnScreen();
     _cursorCont.startOrStopCursorTimerIfNeeded(_hasFocus, controller.selection);
-    if (hasConnection) {
+    if (hasConnection && controller.selection.isCollapsed) {
       // To keep the cursor from blinking while typing, we want to restart the
-      // cursor timer every time a new character is typed.
+      // cursor timer every time a new character is typed. A selected range has
+      // no cursor to blink.
       _cursorCont
         ..stopCursorTimer(resetCharTicks: false)
         ..startCursorTimer();
@@ -1398,16 +1399,30 @@ class QuillRawEditorState extends EditorState
   // animated caret reveal would scroll towards the extent instead and fight it.
   bool _skipCaretReveal = false;
 
-  void _updateSelectionWithoutCaretReveal(bool skip, VoidCallback update) {
-    if (!skip) {
-      update();
-      return;
-    }
-    _skipCaretReveal = true;
+  // Set while the selection follows the finger, see deferRemoteValueUpdate.
+  bool _deferRemoteValue = false;
+
+  void _updateSelectionForCause(
+    SelectionChangedCause cause,
+    VoidCallback update,
+  ) {
+    _skipCaretReveal = cause == SelectionChangedCause.drag;
+    _deferRemoteValue =
+        cause == SelectionChangedCause.drag ||
+        cause == SelectionChangedCause.longPress;
     try {
       update();
     } finally {
       _skipCaretReveal = false;
+      _deferRemoteValue = false;
+    }
+  }
+
+  void _syncRemoteValue() {
+    if (_deferRemoteValue) {
+      deferRemoteValueUpdate();
+    } else {
+      updateRemoteValueIfNeeded();
     }
   }
 
@@ -1416,8 +1431,8 @@ class QuillRawEditorState extends EditorState
     TextEditingValue value,
     SelectionChangedCause cause,
   ) {
-    _updateSelectionWithoutCaretReveal(
-      cause == SelectionChangedCause.drag,
+    _updateSelectionForCause(
+      cause,
       () => super.userUpdateTextEditingValue(value, cause),
     );
   }

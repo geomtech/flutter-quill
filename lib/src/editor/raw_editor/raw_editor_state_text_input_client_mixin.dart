@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -156,6 +158,7 @@ mixin RawEditorStateTextInputClientMixin on EditorState
 
   /// Closes input connection if it's currently open. Otherwise does nothing.
   void closeConnectionIfNeeded() {
+    _cancelDeferredRemoteValueUpdate();
     if (!hasConnection) {
       return;
     }
@@ -170,6 +173,7 @@ mixin RawEditorStateTextInputClientMixin on EditorState
   /// This method may not actually send an update to native side if it thinks
   /// remote value is up to date or identical.
   void updateRemoteValueIfNeeded() {
+    _cancelDeferredRemoteValueUpdate();
     if (!hasConnection) {
       return;
     }
@@ -196,6 +200,51 @@ mixin RawEditorStateTextInputClientMixin on EditorState
       // Set composing to (-1, -1), otherwise an exception will be thrown if
       // the values are different.
       actualValue.copyWith(composing: const TextRange(start: -1, end: -1)),
+    );
+  }
+
+  // How long a dragged selection must rest before it is sent to the platform.
+  static const Duration _deferredRemoteValueDelay = Duration(milliseconds: 100);
+
+  Timer? _deferredRemoteValueTimer;
+
+  /// Like [updateRemoteValueIfNeeded], but waits until the selection being
+  /// dragged settles or the pointer is released.
+  ///
+  /// Every update sends the whole document text, and the platform keyboard
+  /// refreshes itself for each new selection, so doing it for every step of a
+  /// drag makes the selection lag behind the finger.
+  @protected
+  void deferRemoteValueUpdate() {
+    if (!hasConnection) {
+      return;
+    }
+    if (_deferredRemoteValueTimer == null) {
+      GestureBinding.instance.pointerRouter.addGlobalRoute(
+        _flushRemoteValueOnPointerRelease,
+      );
+    }
+    _deferredRemoteValueTimer?.cancel();
+    _deferredRemoteValueTimer = Timer(
+      _deferredRemoteValueDelay,
+      updateRemoteValueIfNeeded,
+    );
+  }
+
+  void _flushRemoteValueOnPointerRelease(PointerEvent event) {
+    if (event is PointerUpEvent || event is PointerCancelEvent) {
+      updateRemoteValueIfNeeded();
+    }
+  }
+
+  void _cancelDeferredRemoteValueUpdate() {
+    if (_deferredRemoteValueTimer == null) {
+      return;
+    }
+    _deferredRemoteValueTimer!.cancel();
+    _deferredRemoteValueTimer = null;
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(
+      _flushRemoteValueOnPointerRelease,
     );
   }
 
@@ -453,6 +502,7 @@ mixin RawEditorStateTextInputClientMixin on EditorState
 
   @override
   void connectionClosed() {
+    _cancelDeferredRemoteValueUpdate();
     if (!hasConnection) {
       return;
     }
