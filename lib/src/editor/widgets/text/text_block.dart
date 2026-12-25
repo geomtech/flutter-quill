@@ -277,19 +277,17 @@ class EditableTextBlock extends StatelessWidget {
         defaultStyles.lists?.numberPointWidthBuilder ??
         TextBlockUtils.defaultNumberPointWidthBuilder;
 
+    final firstAttributes = line.toDelta().operations.first.attributes;
+
     // Of the color button
-    final fontColor =
-        line.toDelta().operations.first.attributes?[Attribute.color.key] != null
-        ? hexToColor(
-            line.toDelta().operations.first.attributes?[Attribute.color.key],
-          )
+    final fontColor = firstAttributes?[Attribute.color.key] != null
+        ? hexToColor(firstAttributes?[Attribute.color.key])
         : null;
 
     // Of the size button
-    final size =
-        line.toDelta().operations.first.attributes?[Attribute.size.key] != null
+    final size = firstAttributes?[Attribute.size.key] != null
         ? getFontSizeAsDouble(
-            line.toDelta().operations.first.attributes?[Attribute.size.key],
+            firstAttributes?[Attribute.size.key],
             defaultStyles: defaultStyles,
           )
         : null;
@@ -698,7 +696,16 @@ class RenderEditableTextBlock extends RenderEditableContainerBox
   @override
   void paint(PaintingContext context, Offset offset) {
     _paintDecoration(context, offset);
-    defaultPaint(context, offset);
+    paintVisibleChildren(context, offset);
+  }
+
+  @override
+  Rect? get visiblePaintRect {
+    final editor = parent;
+    if (editor is! RenderEditor) return null;
+    return editor.visiblePaintRect?.shift(
+      -(parentData as BoxParentData).offset,
+    );
   }
 
   void _paintDecoration(PaintingContext context, Offset offset) {

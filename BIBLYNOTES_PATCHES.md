@@ -16,11 +16,16 @@ separate upstream PR. This file is local only: do NOT include it in a PR.
 | styles-merge | `raw_editor_state.dart` (`didChangeDependencies`, `didUpdateWidget`) | `DefaultStyles` were re-merged on every widget update, giving new style identities. | Re-resolve only when theme/default text style/parent styles or `customStyles` identity change. |
 | drag-reveal | `raw_editor_state.dart` (`userUpdateTextEditingValue`, `_handleSelectionChanged`, `_showCaretOnScreen`), `raw_editor_state_selection_delegate_mixin.dart` | While dragging a selection handle, `bringIntoView` jumped to the dragged end and the post-frame caret reveal animated towards the extent, fighting each other; selection-only updates still ran `getDiff` on the whole text. | Skip the animated caret reveal for drag-caused selection changes; short-circuit identical text to a selection update. |
 | drag-remote-value | `raw_editor_state_text_input_client_mixin.dart` (`deferRemoteValueUpdate`), `raw_editor_state.dart` (`_syncRemoteValue`, `_onChangeTextEditingValue`) | With the keyboard open, every step of a selection drag sent the whole document text to the platform and restarted the cursor blink animation, although a selected range has no cursor. | Send the value once the drag rests for 100 ms or the pointer is released; only blink for a collapsed selection. |
+| visible-paint | `editor.dart` (`visiblePaintRect`, `paintVisibleChildren`), `text_block.dart` | Every selection change and scroll step painted every line of the document, in view or not. | Paint only the lines in the editor's own viewport, plus a margin. Editors without their own scroll view still paint everything. |
+| node-widget-cache | `raw_editor_state.dart` (`_nodeWidgetCache`) | Every selection change rebuilt the widgets of every line. | Reuse the widgets of nodes that stay unselected or entirely selected. Blocks are not reused in documents with numbered lists or code blocks, which share counters. |
+| handle-drag | `text_selection.dart` (`_TextSelectionHandleOverlayState`) | A handle only moved after 18 to 36 px, jumped to where the finger was, and rebuilt the editor for moves inside the same character. | Start after 2 px, follow the movement from the line of the handle, ignore moves that select the same text. |
 
 Tests: `test/editor/floating_cursor_test.dart`, `test/editor/editor_test.dart`
 (removing a link drops its cached recognizer), `test/document/document_test.dart`
 (`deltaView`), `test/editor/text_line_reuse_test.dart` (line cache and keys).
-`test/editor/selection_drag_sync_test.dart` (deferred platform updates).
+`test/editor/selection_drag_sync_test.dart` (deferred platform updates),
+`test/editor/selection_drag_performance_test.dart` (skipped lines, compared pixel by pixel
+with a new editor, and handles).
 Verified they fail without the fixes.
 
 ## Upstream PR checklist (singerdmx/flutter-quill)
