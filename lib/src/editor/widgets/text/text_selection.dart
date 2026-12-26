@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/cupertino.dart' show CupertinoTheme;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -9,7 +10,9 @@ import 'package:flutter/services.dart';
 
 import '../../../document/nodes/node.dart';
 import '../../editor.dart';
+import 'glass_loupe.dart';
 import 'magnifier.dart';
+import 'selection_magnifier.dart';
 
 TextSelection localSelection(Node node, TextSelection selection, fromParent) {
   final base = fromParent ? node.offset : node.documentOffset;
@@ -79,6 +82,7 @@ class EditorTextSelectionOverlay {
     this.dragStartBehavior = DragStartBehavior.start,
     this.handlesVisible = false,
     this.dragOffsetNotifier,
+    this.handleColor,
   }) {
     // Clipboard status is only checked on first instance of
     // ClipboardStatusNotifier
@@ -95,6 +99,11 @@ class EditorTextSelectionOverlay {
   }
 
   TextEditingValue value;
+
+  /// The color of the iOS handles, which is the color of the caret on iOS.
+  ///
+  /// The handles are in the [Overlay] of the app, so they do not inherit it.
+  final Color? handleColor;
 
   /// The offset of the drag handle used to position the magnifier.
   ValueNotifier<Offset?>? dragOffsetNotifier;
@@ -223,6 +232,7 @@ class EditorTextSelectionOverlay {
     dragOffsetNotifier?.removeListener(_dragOffsetListener);
     toolbar!.remove();
     toolbar = null;
+    _toolbarHiddenByDrag = false;
   }
 
   /// Shows the toolbar by inserting it into the [context]'s overlay.
@@ -252,9 +262,13 @@ class EditorTextSelectionOverlay {
     }
   }
 
-  // after dragging and magnifier is removed, restore the context menu
+  bool _toolbarHiddenByDrag = false;
+
+  // Hide the context menu when a drag starts, and restore it after the drag.
   void _dragOffsetListener() {
-    if (dragOffsetNotifier?.value == null) {
+    final hidden = dragOffsetNotifier?.value != null;
+    if (hidden != _toolbarHiddenByDrag) {
+      _toolbarHiddenByDrag = hidden;
       toolbar?.markNeedsBuild();
     }
   }
@@ -267,7 +281,7 @@ class EditorTextSelectionOverlay {
         position == _TextSelectionHandlePosition.end) {
       return const SizedBox.shrink();
     }
-    return Visibility(
+    final handle = Visibility(
       visible: handlesVisible,
       child: _TextSelectionHandleOverlay(
         onSelectionHandleChanged: (newSelection) {
@@ -283,6 +297,13 @@ class EditorTextSelectionOverlay {
         dragStartBehavior: dragStartBehavior,
         dragOffsetNotifier: dragOffsetNotifier,
       ),
+    );
+    if (handleColor == null) return handle;
+    return CupertinoTheme(
+      data: CupertinoTheme.of(
+        context,
+      ).copyWith(selectionHandleColor: handleColor),
+      child: handle,
     );
   }
 
@@ -738,6 +759,13 @@ class EditorTextSelectionGestureDetector extends StatefulWidget {
     this.detectWordBoundary = true,
     this.dragOffsetNotifier,
     this.quillMagnifierBuilder,
+    this.onTripleTapDown,
+    this.canDragCaretFrom,
+    this.onCaretDragUpdate,
+    this.onWordDragUpdate,
+    this.onWordDragEnd,
+    this.isOnSelection,
+    this.magnifierInfoFor,
     super.key,
   });
 
@@ -819,6 +847,30 @@ class EditorTextSelectionGestureDetector extends StatefulWidget {
 
   final QuillMagnifierBuilder? quillMagnifierBuilder;
 
+  /// Called for the third of three quick taps.
+  final GestureTapDownCallback? onTripleTapDown;
+
+  /// Whether a finger that goes down at this global position grabs the caret.
+  final bool Function(Offset globalPosition)? canDragCaretFrom;
+
+  /// Called while the caret is dragged, with the movement of the finger.
+  final void Function(Offset movement, {required bool isStart})?
+  onCaretDragUpdate;
+
+  /// Called while a finger drags after a double tap.
+  final void Function(Offset from, Offset to)? onWordDragUpdate;
+
+  /// Called after [onWordDragUpdate] when the finger is lifted.
+  final VoidCallback? onWordDragEnd;
+
+  /// Whether a long press at this global position moved the selection there.
+  final bool Function(Offset globalPosition)? isOnSelection;
+
+  /// Describes the line to magnify for a finger at this global position.
+  ///
+  /// There is no native magnifier if this is null.
+  final MagnifierInfo? Function(Offset globalPosition)? magnifierInfoFor;
+
   @override
   State<StatefulWidget> createState() =>
       _EditorTextSelectionGestureDetectorState();
@@ -837,13 +889,19 @@ class _EditorTextSelectionGestureDetectorState
   // _isDoubleTap for mouse right click
   bool _isSecondaryDoubleTap = false;
 
+  // The number of quick taps that ended with the last one.
+  int _tapCount = 0;
+
   // The last offset of the drag gesture.
   Offset? _magnifierPosition;
+
+  final _nativeMagnifier = SelectionMagnifier();
 
   @override
   void initState() {
     // when the drag offset changes (from handle drag or 1st selection update the magnifier)
     widget.dragOffsetNotifier?.addListener(_dragOffsetListener);
+    if (widget.magnifierInfoFor != null) GlassLoupe.preload();
     super.initState();
   }
 
@@ -852,6 +910,7 @@ class _EditorTextSelectionGestureDetectorState
     _doubleTapTimer?.cancel();
     _dragUpdateThrottleTimer?.cancel();
     widget.dragOffsetNotifier?.removeListener(_dragOffsetListener);
+    _nativeMagnifier.dispose();
     super.dispose();
   }
 
@@ -859,21 +918,34 @@ class _EditorTextSelectionGestureDetectorState
   // when selection handles are being dragged, so update during the next build
   void _dragOffsetListener() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       Offset? position;
 
       final globalPosition = widget.dragOffsetNotifier?.value;
+
+      if (widget.quillMagnifierBuilder == null) {
+        final info = globalPosition == null
+            ? null
+            : widget.magnifierInfoFor?.call(globalPosition);
+        if (info == null) {
+          _nativeMagnifier.hide();
+        } else {
+          _nativeMagnifier.show(context, info);
+        }
+        return;
+      }
 
       if (globalPosition != null) {
         final renderBox = context.findRenderObject()! as RenderBox;
         position = renderBox.globalToLocal(globalPosition);
       }
 
-      if (mounted) {
-        setState(() {
-          _magnifierPosition = position;
-        });
-      }
+      setState(() {
+        _magnifierPosition = position;
+      });
     });
+    // The finger may move while nothing else changes.
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   // The down handler is force-run on success of a single tap and optimistically
@@ -890,10 +962,16 @@ class _EditorTextSelectionGestureDetectorState
       // If there was already a previous tap, the second down hold/tap is a
       // double tap down.
 
-      widget.onDoubleTapDown?.call(details);
+      if (_tapCount == 2) {
+        widget.onTripleTapDown?.call(details);
+      } else {
+        widget.onDoubleTapDown?.call(details);
+      }
 
+      final tapCount = _tapCount + 1;
       _doubleTapTimer!.cancel();
       _doubleTapTimeout();
+      _tapCount = tapCount;
       _isDoubleTap = true;
     }
   }
@@ -901,6 +979,10 @@ class _EditorTextSelectionGestureDetectorState
   void _handleTapUp(TapUpDetails details) {
     if (!_isDoubleTap) {
       widget.onSingleTapUp?.call(details);
+      _lastTapOffset = details.globalPosition;
+      _tapCount = 1;
+      _doubleTapTimer = Timer(kDoubleTapTimeout, _doubleTapTimeout);
+    } else if (_tapCount == 2 && widget.onTripleTapDown != null) {
       _lastTapOffset = details.globalPosition;
       _doubleTapTimer = Timer(kDoubleTapTimeout, _doubleTapTimeout);
     }
@@ -946,7 +1028,6 @@ class _EditorTextSelectionGestureDetectorState
   void _handleDragStart(DragStartDetails details) {
     assert(_lastDragStartDetails == null);
     _lastDragStartDetails = details;
-    widget.dragOffsetNotifier?.value = details.globalPosition;
     widget.onDragSelectionStart?.call(details);
   }
 
@@ -967,7 +1048,6 @@ class _EditorTextSelectionGestureDetectorState
   void _handleDragUpdateThrottled() {
     assert(_lastDragStartDetails != null);
     assert(_lastDragUpdateDetails != null);
-    widget.dragOffsetNotifier?.value = _lastDragUpdateDetails?.globalPosition;
     if (widget.onDragSelectionUpdate != null) {
       widget.onDragSelectionUpdate!(
         //_lastDragStartDetails!,
@@ -1008,15 +1088,26 @@ class _EditorTextSelectionGestureDetectorState
 
   void _handleLongPressStart(LongPressStartDetails details) {
     if (!_isDoubleTap) {
-      widget.dragOffsetNotifier?.value = details.globalPosition;
       widget.onSingleLongTapStart?.call(details);
+      // The app can use a long press for something else, like opening a link.
+      if (widget.isOnSelection?.call(details.globalPosition) ?? true) {
+        widget.dragOffsetNotifier?.value = details.globalPosition;
+      }
     }
   }
 
   void _handleLongPressMoveUpdate(LongPressMoveUpdateDetails details) {
     if (!_isDoubleTap) {
-      widget.dragOffsetNotifier?.value = details.globalPosition;
+      if (widget.dragOffsetNotifier?.value != null) {
+        widget.dragOffsetNotifier?.value = details.globalPosition;
+      }
       widget.onSingleLongTapMoveUpdate?.call(details);
+    } else if (_tapCount == 2 && widget.onWordDragUpdate != null) {
+      widget.dragOffsetNotifier?.value = details.globalPosition;
+      widget.onWordDragUpdate!(
+        details.globalPosition - details.offsetFromOrigin,
+        details.globalPosition,
+      );
     }
   }
 
@@ -1033,6 +1124,53 @@ class _EditorTextSelectionGestureDetectorState
   void _doubleTapTimeout() {
     _doubleTapTimer = null;
     _lastTapOffset = null;
+    _tapCount = 0;
+  }
+
+  // What the finger that went down last does if it moves.
+  _TouchDrag? _touchDrag;
+  Offset? _touchDragOrigin;
+
+  bool _canStartTouchDrag(Offset globalPosition) {
+    if (_doubleTapTimer != null &&
+        _isWithinDoubleTapTolerance(globalPosition)) {
+      _touchDrag = _tapCount == 1 ? _TouchDrag.words : null;
+    } else {
+      _touchDrag = (widget.canDragCaretFrom?.call(globalPosition) ?? false)
+          ? _TouchDrag.caret
+          : null;
+    }
+    return _touchDrag != null;
+  }
+
+  void _handleTouchDragStart(DragStartDetails details) {
+    _touchDragOrigin = details.globalPosition;
+    // The drag took the place of the tap.
+    _doubleTapTimer?.cancel();
+    _doubleTapTimeout();
+    _isDoubleTap = false;
+    _moveTouchDrag(details.globalPosition, isStart: true);
+  }
+
+  void _handleTouchDragUpdate(DragUpdateDetails details) =>
+      _moveTouchDrag(details.globalPosition);
+
+  void _moveTouchDrag(Offset globalPosition, {bool isStart = false}) {
+    widget.dragOffsetNotifier?.value = globalPosition;
+    final origin = _touchDragOrigin!;
+    if (_touchDrag == _TouchDrag.caret) {
+      widget.onCaretDragUpdate?.call(globalPosition - origin, isStart: isStart);
+    } else {
+      widget.onWordDragUpdate?.call(origin, globalPosition);
+    }
+  }
+
+  void _handleTouchDragEnd() {
+    // Also called for a finger that never moved.
+    if (_touchDragOrigin == null) return;
+    _touchDragOrigin = null;
+    widget.dragOffsetNotifier?.value = null;
+    if (_touchDrag == _TouchDrag.words) widget.onWordDragEnd?.call();
   }
 
   bool _isWithinDoubleTapTolerance(Offset secondTapOffset) {
@@ -1103,6 +1241,22 @@ class _EditorTextSelectionGestureDetectorState
           );
     }
 
+    if (widget.onCaretDragUpdate != null || widget.onWordDragUpdate != null) {
+      gestures[_TouchDragGestureRecognizer] =
+          GestureRecognizerFactoryWithHandlers<_TouchDragGestureRecognizer>(
+            () => _TouchDragGestureRecognizer(debugOwner: this),
+            (instance) {
+              instance
+                ..canStart = _canStartTouchDrag
+                ..dragStartBehavior = DragStartBehavior.down
+                ..onStart = _handleTouchDragStart
+                ..onUpdate = _handleTouchDragUpdate
+                ..onEnd = ((_) => _handleTouchDragEnd())
+                ..onCancel = _handleTouchDragEnd;
+            },
+          );
+    }
+
     if (widget.onForcePressStart != null || widget.onForcePressEnd != null) {
       gestures[ForcePressGestureRecognizer] =
           GestureRecognizerFactoryWithHandlers<ForcePressGestureRecognizer>(
@@ -1134,6 +1288,24 @@ class _EditorTextSelectionGestureDetectorState
             ),
     );
   }
+}
+
+enum _TouchDrag { caret, words }
+
+/// Recognizes a finger that drags from a place where [canStart] is true, before
+/// the editor scrolls.
+class _TouchDragGestureRecognizer extends PanGestureRecognizer {
+  _TouchDragGestureRecognizer({super.debugOwner})
+    : super(supportedDevices: {PointerDeviceKind.touch}) {
+    // A pan starts after twice this distance.
+    gestureSettings = const DeviceGestureSettings(touchSlop: 4);
+  }
+
+  bool Function(Offset globalPosition)? canStart;
+
+  @override
+  bool isPointerAllowed(PointerEvent event) =>
+      super.isPointerAllowed(event) && canStart!(event.position);
 }
 
 // A TapGestureRecognizer which allows other GestureRecognizers to win in the

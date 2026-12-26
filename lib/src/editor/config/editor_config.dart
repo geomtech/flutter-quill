@@ -397,7 +397,8 @@ class QuillEditorConfig {
 
   /// To add a magnifier when selecting, specify a builder that returns the magnfier widget
   ///
-  /// The default is no magnifier
+  /// The default is the native looking magnifier on iOS, and no magnifier on
+  /// other platforms
   ///
   /// There is a provided magnifier [QuillMagnifier] that is available via the function
   /// defaultQuillMagnifierBuilder
