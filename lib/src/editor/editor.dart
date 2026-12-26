@@ -977,12 +977,27 @@ class RenderEditor extends RenderEditableContainerBox
         ? firstWord
         : selectWordAtPosition(getPositionForOffset(to));
 
+    // Going backwards still includes the word that the range starts with.
     _handleSelectionChange(
       TextSelection(
-        baseOffset: firstWord.base.offset,
-        extentOffset: lastWord.extent.offset,
+        baseOffset: math.min(firstWord.start, lastWord.start),
+        extentOffset: math.max(firstWord.end, lastWord.end),
         affinity: firstWord.affinity,
       ),
+      cause,
+    );
+  }
+
+  /// Selects the paragraph at the global position [from], without its line
+  /// break.
+  void selectParagraphAt(Offset from, SelectionChangedCause cause) {
+    final line = document
+        .querySegmentLeafNode(getPositionForOffset(from).offset)
+        .line;
+    if (line == null) return;
+    final start = line.documentOffset;
+    _handleSelectionChange(
+      TextSelection(baseOffset: start, extentOffset: start + line.length - 1),
       cause,
     );
   }

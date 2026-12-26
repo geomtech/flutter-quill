@@ -19,6 +19,9 @@ separate upstream PR. This file is local only: do NOT include it in a PR.
 | visible-paint | `editor.dart` (`visiblePaintRect`, `paintVisibleChildren`), `text_block.dart` | Every selection change and scroll step painted every line of the document, in view or not. | Paint only the lines in the editor's own viewport, plus a margin. Editors without their own scroll view still paint everything. |
 | node-widget-cache | `raw_editor_state.dart` (`_nodeWidgetCache`) | Every selection change rebuilt the widgets of every line. | Reuse the widgets of nodes that stay unselected or entirely selected. Blocks are not reused in documents with numbered lists or code blocks, which share counters. |
 | handle-drag | `text_selection.dart` (`_TextSelectionHandleOverlayState`) | A handle only moved after 18 to 36 px, jumped to where the finger was, and rebuilt the editor for moves inside the same character. | Start after 2 px, follow the movement from the line of the handle, ignore moves that select the same text. |
+| ios-loupe | `selection_magnifier.dart`, `text_selection.dart`, `delegate.dart` (`_magnifierInfoFor`) | No magnifier unless the app built one, and that one was not placed like the system one. A mouse drag never cleared the drag offset. | On iOS, show a `CupertinoMagnifier` above the selected line while a handle, the caret or a long press moves the selection. |
+| ios-gestures | `text_selection.dart` (`_TouchDragGestureRecognizer`), `delegate.dart`, `editor.dart` (`selectParagraphAt`, `selectWordsInRange`) | The caret could not be dragged, a third tap acted as a single tap, a drag after a double tap scrolled, and selecting words backwards lost both end words. | Drag the caret from around it, select the paragraph with a third tap, extend by words after a double tap. |
+| ios-handle-color | `text_selection.dart` (`handleColor`), `raw_editor_state.dart` | iOS handles took the color of the app's overlay, and stayed hidden when a selection was set by code in a focused editor. | Use the color of the caret; update `handlesVisible` with the overlay. |
 
 Tests: `test/editor/floating_cursor_test.dart`, `test/editor/editor_test.dart`
 (removing a link drops its cached recognizer), `test/document/document_test.dart`
@@ -26,6 +29,7 @@ Tests: `test/editor/floating_cursor_test.dart`, `test/editor/editor_test.dart`
 `test/editor/selection_drag_sync_test.dart` (deferred platform updates),
 `test/editor/selection_drag_performance_test.dart` (skipped lines, compared pixel by pixel
 with a new editor, and handles).
+`test/editor/ios_selection_test.dart` (magnifier, handle color and touch gestures of iOS).
 Verified they fail without the fixes.
 
 ## Upstream PR checklist (singerdmx/flutter-quill)

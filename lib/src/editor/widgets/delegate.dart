@@ -357,6 +357,129 @@ class EditorTextSelectionGestureDetectorBuilder {
     }
   }
 
+  /// Whether the touch gestures and the magnifier of iOS are available.
+  @protected
+  bool get hasIosTouchSelection => isIos && delegate.selectionEnabled;
+
+  /// Handler for [EditorTextSelectionGestureDetector.onTripleTapDown].
+  ///
+  /// By default, it selects the paragraph.
+  @protected
+  void onTripleTapDown(TapDownDetails details) {
+    renderEditor!.selectParagraphAt(
+      details.globalPosition,
+      SelectionChangedCause.tap,
+    );
+    _showToolbarAfterFrame();
+  }
+
+  // The center of the caret when its drag started.
+  Offset? _caretDragOrigin;
+
+  /// Handler for [EditorTextSelectionGestureDetector.canDragCaretFrom].
+  @protected
+  bool canDragCaretFrom(Offset globalPosition) {
+    final editor = this.editor;
+    if (editor == null) return false;
+    final config = editor.widget.config;
+    final selection = editor.widget.controller.selection;
+    if (config.readOnly ||
+        !config.showCursor ||
+        !config.focusNode.hasFocus ||
+        !selection.isValid ||
+        !selection.isCollapsed) {
+      return false;
+    }
+    // About the size of a fingertip around the caret.
+    final caret = _globalCaretRect(selection.extent);
+    return Rect.fromLTRB(
+      caret.left - 18,
+      caret.top - 6,
+      caret.right + 18,
+      caret.bottom + 6,
+    ).contains(globalPosition);
+  }
+
+  Rect _globalCaretRect(TextPosition position) {
+    final renderEditor = this.renderEditor!;
+    final rect = renderEditor.getLocalRectForCaret(position);
+    return renderEditor.localToGlobal(rect.topLeft) & rect.size;
+  }
+
+  /// Handler for [EditorTextSelectionGestureDetector.onCaretDragUpdate].
+  ///
+  /// By default, the caret follows the movement of the finger.
+  @protected
+  void onCaretDragUpdate(Offset movement, {required bool isStart}) {
+    if (isStart) {
+      editor!.hideToolbar();
+      _caretDragOrigin = _globalCaretRect(
+        editor!.widget.controller.selection.extent,
+      ).center;
+    }
+    renderEditor!.selectPositionAt(
+      from: _caretDragOrigin! + movement,
+      cause: SelectionChangedCause.drag,
+    );
+  }
+
+  /// Handler for [EditorTextSelectionGestureDetector.onWordDragUpdate].
+  ///
+  /// By default, it selects all words from [from] to [to].
+  @protected
+  void onWordDragUpdate(Offset from, Offset to) =>
+      renderEditor!.selectWordsInRange(from, to, SelectionChangedCause.drag);
+
+  /// Handler for [EditorTextSelectionGestureDetector.onWordDragEnd].
+  @protected
+  void onWordDragEnd() => _showToolbarAfterFrame();
+
+  void _showToolbarAfterFrame() {
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (checkSelectionToolbarShouldShow(isAdditionalAction: false)) {
+        editor?.showToolbar();
+      }
+    });
+    SchedulerBinding.instance.scheduleFrame();
+  }
+
+  bool _isOnSelection(Offset globalPosition) {
+    final editor = this.editor;
+    if (editor == null) return false;
+    final selection = editor.widget.controller.selection;
+    final offset = editor.renderEditor
+        .getPositionForOffset(globalPosition)
+        .offset;
+    return selection.start <= offset && offset <= selection.end;
+  }
+
+  MagnifierInfo? _magnifierInfoFor(Offset globalPosition) {
+    final editor = this.editor;
+    if (editor == null) return null;
+    final selection = editor.widget.controller.selection;
+    if (!selection.isValid) return null;
+    // The finger moves the end of the selection that is on its line.
+    double distance(Rect caret) => (caret.center.dy - globalPosition.dy).abs();
+    var caret = _globalCaretRect(selection.extent);
+    if (!selection.isCollapsed) {
+      final base = _globalCaretRect(selection.base);
+      if (distance(base) < distance(caret)) caret = base;
+    }
+    final renderEditor = this.renderEditor!;
+    final bounds = renderEditor.localToGlobal(Offset.zero) & renderEditor.size;
+    return MagnifierInfo(
+      globalGesturePosition: globalPosition,
+      caretRect: caret,
+      fieldBounds: bounds,
+      currentLineBoundaries: Rect.fromLTRB(
+        bounds.left,
+        caret.top,
+        bounds.right,
+        caret.bottom,
+      ),
+    );
+  }
+
   /// Returns a [EditorTextSelectionGestureDetector] configured with
   /// the handlers provided by this builder.
   ///
@@ -388,6 +511,14 @@ class EditorTextSelectionGestureDetectorBuilder {
       detectWordBoundary: detectWordBoundary,
       dragOffsetNotifier: dragOffsetNotifier,
       quillMagnifierBuilder: quillMagnifierBuilder,
+      onTripleTapDown: hasIosTouchSelection ? onTripleTapDown : null,
+      canDragCaretFrom: hasIosTouchSelection ? canDragCaretFrom : null,
+      onCaretDragUpdate: hasIosTouchSelection ? onCaretDragUpdate : null,
+      onWordDragUpdate: hasIosTouchSelection ? onWordDragUpdate : null,
+      onWordDragEnd: hasIosTouchSelection ? onWordDragEnd : null,
+      isOnSelection: _isOnSelection,
+      magnifierInfoFor: hasIosTouchSelection ? _magnifierInfoFor : null,
+      magnifierColor: () => editor!.widget.config.cursorStyle.color,
       child: child,
     );
   }
