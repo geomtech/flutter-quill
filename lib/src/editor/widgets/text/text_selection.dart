@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 
 import '../../../document/nodes/node.dart';
 import '../../editor.dart';
+import 'glass_loupe.dart';
 import 'magnifier.dart';
 import 'selection_magnifier.dart';
 
@@ -765,7 +766,6 @@ class EditorTextSelectionGestureDetector extends StatefulWidget {
     this.onWordDragEnd,
     this.isOnSelection,
     this.magnifierInfoFor,
-    this.magnifierColor,
     super.key,
   });
 
@@ -871,8 +871,6 @@ class EditorTextSelectionGestureDetector extends StatefulWidget {
   /// There is no native magnifier if this is null.
   final MagnifierInfo? Function(Offset globalPosition)? magnifierInfoFor;
 
-  final Color Function()? magnifierColor;
-
   @override
   State<StatefulWidget> createState() =>
       _EditorTextSelectionGestureDetectorState();
@@ -903,6 +901,7 @@ class _EditorTextSelectionGestureDetectorState
   void initState() {
     // when the drag offset changes (from handle drag or 1st selection update the magnifier)
     widget.dragOffsetNotifier?.addListener(_dragOffsetListener);
+    if (widget.magnifierInfoFor != null) GlassLoupe.preload();
     super.initState();
   }
 
@@ -931,7 +930,7 @@ class _EditorTextSelectionGestureDetectorState
         if (info == null) {
           _nativeMagnifier.hide();
         } else {
-          _nativeMagnifier.show(context, info, widget.magnifierColor!());
+          _nativeMagnifier.show(context, info);
         }
         return;
       }

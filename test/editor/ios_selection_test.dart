@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_quill/flutter_quill.dart';
+import 'package:flutter_quill/src/editor/widgets/text/glass_loupe.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Touch selection on iOS follows the system text views.
@@ -8,7 +9,7 @@ void main() {
   const caretColor = Color(0xFF123456);
   final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
   final android = TargetPlatformVariant.only(TargetPlatform.android);
-  final loupe = find.byType(CupertinoMagnifier);
+  final loupe = find.byType(GlassLoupe);
 
   // Offsets: "one two three four" is 0..18, "five six seven" is 19..33.
   Future<QuillController> pumpEditor(
@@ -106,9 +107,6 @@ void main() {
       final rect = tester.getRect(loupe);
       expect(rect.bottom, lessThan(at(tester, 13).dy));
       expect(rect.center.dx, closeTo(at(tester, 13).dx, 1));
-      final magnifier = tester.widget<CupertinoMagnifier>(loupe);
-      expect(magnifier.borderSide.color, caretColor);
-      expect(magnifier.magnificationScale, greaterThan(1));
 
       await gesture.up();
       await settle(tester);
@@ -126,8 +124,7 @@ void main() {
       final gesture = await tester.startGesture(start);
       await gesture.moveBy(const Offset(5, 0));
       await frames(tester);
-      double opacity() =>
-          tester.widget<CupertinoMagnifier>(loupe).inOutAnimation!.value;
+      double opacity() => tester.widget<GlassLoupe>(loupe).animation.value;
       expect(opacity(), 1);
       await gesture.moveBy(const Offset(0, 120));
       await frames(tester);
@@ -185,7 +182,7 @@ void main() {
       final gesture = await tester.startGesture(at(tester, 14));
       await tester.pump(const Duration(milliseconds: 600));
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.byType(RawMagnifier), findsNothing);
+      expect(loupe, findsNothing);
       await gesture.up();
       await settle(tester);
     }, variant: android);

@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 import 'package:meta/meta.dart';
 
+import 'glass_loupe.dart';
+
 /// Shows the iOS loupe above the line that a finger is selecting.
 @internal
 class SelectionMagnifier {
@@ -10,7 +12,7 @@ class SelectionMagnifier {
   final ValueNotifier<MagnifierInfo> _info = ValueNotifier(MagnifierInfo.empty);
 
   /// Shows the loupe for [info], or moves it there.
-  void show(BuildContext context, MagnifierInfo info, Color color) {
+  void show(BuildContext context, MagnifierInfo info) {
     _info.value = info;
     // The loupe stays in the overlay while it fades out.
     if (_controller.overlayEntry != null) {
@@ -24,8 +26,7 @@ class SelectionMagnifier {
     }
     _controller.show(
       context: context,
-      builder: (_) =>
-          _IosTextMagnifier(controller: _controller, info: _info, color: color),
+      builder: (_) => _IosTextMagnifier(controller: _controller, info: _info),
     );
   }
 
@@ -47,18 +48,12 @@ class SelectionMagnifier {
   }
 }
 
-/// Places a [CupertinoMagnifier] like [CupertinoTextMagnifier] does, which can
-/// neither magnify its content nor take the color of the caret.
+/// Places a [GlassLoupe] like [CupertinoTextMagnifier] places its magnifier.
 class _IosTextMagnifier extends StatefulWidget {
-  const _IosTextMagnifier({
-    required this.controller,
-    required this.info,
-    required this.color,
-  });
+  const _IosTextMagnifier({required this.controller, required this.info});
 
   final MagnifierController controller;
   final ValueNotifier<MagnifierInfo> info;
-  final Color color;
 
   @override
   State<_IosTextMagnifier> createState() => _IosTextMagnifierState();
@@ -66,7 +61,8 @@ class _IosTextMagnifier extends StatefulWidget {
 
 class _IosTextMagnifierState extends State<_IosTextMagnifier>
     with SingleTickerProviderStateMixin {
-  static const _magnification = 1.25;
+  // From the center of the line to the bottom of the loupe.
+  static const _gap = 26.0;
   static const _screenPadding = 10.0;
 
   // How little the loupe follows a finger that goes below the line.
@@ -103,7 +99,7 @@ class _IosTextMagnifierState extends State<_IosTextMagnifier>
     return ListenableBuilder(
       listenable: Listenable.merge([widget.info, _curve]),
       builder: (context, _) {
-        const size = CupertinoMagnifier.kDefaultSize;
+        const size = GlassLoupe.size;
         final info = widget.info.value;
         final lineCenter = info.caretRect.center.dy;
         final drop =
@@ -119,17 +115,12 @@ class _IosTextMagnifierState extends State<_IosTextMagnifier>
           duration: const Duration(milliseconds: 45),
           curve: Curves.easeOut,
           left: left,
-          top:
-              lineCenter +
-              drop +
-              CupertinoMagnifier.kMagnifierAboveFocalPoint -
-              size.height,
+          top: lineCenter + drop - _gap - size.height,
           child: IgnorePointer(
-            child: CupertinoMagnifier(
-              inOutAnimation: _curve,
-              magnificationScale: _magnification,
-              additionalFocalPointOffset: Offset(0, -drop),
-              borderSide: BorderSide(color: widget.color, width: 2),
+            child: GlassLoupe(
+              animation: _curve,
+              // Keep the line in the middle when the loupe is pulled down.
+              focusBelowCenter: size.height / 2 + _gap - drop,
             ),
           ),
         );

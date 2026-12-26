@@ -518,7 +518,6 @@ class EditorTextSelectionGestureDetectorBuilder {
       onWordDragEnd: hasIosTouchSelection ? onWordDragEnd : null,
       isOnSelection: _isOnSelection,
       magnifierInfoFor: hasIosTouchSelection ? _magnifierInfoFor : null,
-      magnifierColor: () => editor!.widget.config.cursorStyle.color,
       child: child,
     );
   }
