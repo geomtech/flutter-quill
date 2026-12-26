@@ -70,3 +70,5 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   generate: true
+  shaders:
+    - shaders/glass_loupe.frag

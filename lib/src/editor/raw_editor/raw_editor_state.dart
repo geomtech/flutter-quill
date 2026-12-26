@@ -1358,7 +1358,9 @@ class QuillRawEditorState extends EditorState
         _selectionOverlay!.dispose();
         _selectionOverlay = null;
       } else {
-        _selectionOverlay!.update(textEditingValue);
+        _selectionOverlay!
+          ..handlesVisible = _shouldShowSelectionHandles()
+          ..update(textEditingValue);
       }
     } else if (_hasFocus) {
       _selectionOverlay = EditorTextSelectionOverlay(
@@ -1375,6 +1377,7 @@ class QuillRawEditorState extends EditorState
             ? null
             : (context) => widget.config.contextMenuBuilder!(context, this),
         dragOffsetNotifier: widget.dragOffsetNotifier,
+        handleColor: isIos ? widget.config.cursorStyle.color : null,
       );
       _selectionOverlay!.handlesVisible = _shouldShowSelectionHandles();
       _selectionOverlay!.showHandles();
